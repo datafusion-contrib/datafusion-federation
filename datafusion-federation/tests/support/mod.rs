@@ -98,6 +98,10 @@ impl SQLExecutor for RecordingSQLExecutor {
     fn dialect(&self) -> Arc<dyn Dialect> {
         Arc::new(DefaultDialect {})
     }
+
+    fn supports_dynamic_filter_pushdown(&self) -> bool {
+        true
+    }
 }
 
 /// Absolute path to a test CSV, resolved against the crate manifest dir so
