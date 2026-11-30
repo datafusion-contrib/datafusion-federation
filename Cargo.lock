@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "datafusion-federation"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "arrow-json",
  "async-stream",
