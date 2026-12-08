@@ -1124,11 +1124,9 @@ mod tests {
                 config,
             )
             .unwrap();
-        result.updated_node.map(|node| {
-            node.downcast_ref::<VirtualExecutionPlan>()
-                .unwrap()
-                .clone()
-        })
+        result
+            .updated_node
+            .map(|node| node.downcast_ref::<VirtualExecutionPlan>().unwrap().clone())
     }
 
     fn config_with_dynamic_filter_pushdown(enabled: bool) -> ConfigOptions {
@@ -1179,7 +1177,12 @@ mod tests {
         let plan = recording_scan(&executor, "t");
         let schema = plan.schema().as_arrow().clone();
         let plan = recording_plan(&executor, plan, vec![]);
-        assert!(push_filter(&plan, &a_greater_than(&schema, 1), &ConfigOptions::default()).is_none());
+        assert!(push_filter(
+            &plan,
+            &a_greater_than(&schema, 1),
+            &ConfigOptions::default()
+        )
+        .is_none());
     }
 
     #[test]
