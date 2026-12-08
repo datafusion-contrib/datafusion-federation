@@ -42,7 +42,8 @@ pub use table::{RemoteTable, SQLTable, SQLTableSource};
 pub use table_reference::RemoteTableRef;
 
 use crate::{
-    get_table_source, schema_cast, FederatedPlanNode, FederationPlanner, FederationProvider,
+    get_table_source, schema_cast, FederatedPlanNode, FederationOptions, FederationPlanner,
+    FederationProvider,
 };
 
 // SQLFederationProvider provides federation to SQL DMBSs.
@@ -510,9 +511,13 @@ impl ExecutionPlan for VirtualExecutionPlan {
         &self,
         phase: FilterPushdownPhase,
         child_pushdown_result: ChildPushdownResult,
-        _config: &ConfigOptions,
+        config: &ConfigOptions,
     ) -> Result<FilterPushdownPropagation<Arc<dyn ExecutionPlan>>> {
-        if phase != FilterPushdownPhase::Post || child_pushdown_result.parent_filters.is_empty() {
+        if phase != FilterPushdownPhase::Post
+            || child_pushdown_result.parent_filters.is_empty()
+            || !self.executor.supports_dynamic_filter_pushdown()
+            || !FederationOptions::from_config(config).dynamic_filter_pushdown
+        {
             return Ok(FilterPushdownPropagation::all_unsupported(
                 child_pushdown_result,
             ));
@@ -1004,41 +1009,6 @@ mod tests {
         );
     }
 
-    /// Filters pushed down in separate pushdowns, e.g. the dynamic filters of a join and of a
-    /// TopK above it, are all passed to the executor.
-    #[test]
-    fn filters_pushed_down_separately_are_all_kept() {
-        let push = |plan: &VirtualExecutionPlan, filter: &Arc<dyn PhysicalExpr>| {
-            let result = plan
-                .handle_child_pushdown_result(
-                    FilterPushdownPhase::Post,
-                    ChildPushdownResult {
-                        parent_filters: vec![ChildFilterPushdownResult {
-                            filter: Arc::clone(filter),
-                            child_results: vec![],
-                        }],
-                        self_filters: vec![],
-                    },
-                    &ConfigOptions::default(),
-                )
-                .unwrap();
-            result
-                .updated_node
-                .expect("the filter should be added to the node")
-                .downcast_ref::<VirtualExecutionPlan>()
-                .unwrap()
-                .clone()
-        };
-
-        let plan = test_virtual_execution_plan();
-        let first = a_greater_than(&plan.schema(), 1);
-        let second = a_greater_than(&plan.schema(), 2);
-        let plan = push(&push(&plan, &first), &second);
-
-        let filters: Vec<String> = plan.filters.iter().map(|f| f.to_string()).collect();
-        assert_eq!(filters, vec![first.to_string(), second.to_string()]);
-    }
-
     /// Records the SQL queries it executes, returning no rows.
     #[derive(Debug, Clone, Default)]
     struct RecordingExecutor {
@@ -1133,6 +1103,109 @@ mod tests {
         let mut plan = VirtualExecutionPlan::new(plan, Arc::new(executor.clone()), statistics);
         plan.filters = filters;
         plan
+    }
+
+    /// Pushes `filter` into `plan` in the `Post` phase, returning the updated node if any.
+    fn push_filter(
+        plan: &VirtualExecutionPlan,
+        filter: &Arc<dyn PhysicalExpr>,
+        config: &ConfigOptions,
+    ) -> Option<VirtualExecutionPlan> {
+        let result = plan
+            .handle_child_pushdown_result(
+                FilterPushdownPhase::Post,
+                ChildPushdownResult {
+                    parent_filters: vec![ChildFilterPushdownResult {
+                        filter: Arc::clone(filter),
+                        child_results: vec![],
+                    }],
+                    self_filters: vec![],
+                },
+                config,
+            )
+            .unwrap();
+        result.updated_node.map(|node| {
+            node.downcast_ref::<VirtualExecutionPlan>()
+                .unwrap()
+                .clone()
+        })
+    }
+
+    fn config_with_dynamic_filter_pushdown(enabled: bool) -> ConfigOptions {
+        let mut options = FederationOptions::default();
+        options.dynamic_filter_pushdown = enabled;
+        let mut config = ConfigOptions::default();
+        config.extensions.insert(options);
+        config
+    }
+
+    /// Filters pushed down in separate pushdowns, e.g. the dynamic filters of a join and of a
+    /// TopK above it, are all passed to the executor.
+    #[test]
+    fn filters_pushed_down_separately_are_all_kept() {
+        let config = config_with_dynamic_filter_pushdown(true);
+        let push = |plan: &VirtualExecutionPlan, filter: &Arc<dyn PhysicalExpr>| {
+            push_filter(plan, filter, &config).expect("the filter should be added to the node")
+        };
+
+        let executor = RecordingExecutor::default();
+        let plan = recording_scan(&executor, "t");
+        let schema = plan.schema().as_arrow().clone();
+        let plan = recording_plan(&executor, plan, vec![]);
+        let first = a_greater_than(&schema, 1);
+        let second = a_greater_than(&schema, 2);
+        let plan = push(&push(&plan, &first), &second);
+
+        let filters: Vec<String> = plan.filters.iter().map(|f| f.to_string()).collect();
+        assert_eq!(filters, vec![first.to_string(), second.to_string()]);
+    }
+
+    #[test]
+    fn filters_are_pushed_down_when_enabled_in_the_session() {
+        let executor = RecordingExecutor::default();
+        let plan = recording_scan(&executor, "t");
+        let schema = plan.schema().as_arrow().clone();
+        let plan = recording_plan(&executor, plan, vec![]);
+        let config = config_with_dynamic_filter_pushdown(true);
+        let pushed = push_filter(&plan, &a_greater_than(&schema, 1), &config)
+            .expect("the filter should be added to the node");
+        assert_eq!(pushed.filters.len(), 1);
+    }
+
+    /// Without the `FederationOptions` extension, the default (disabled) applies.
+    #[test]
+    fn filters_are_not_pushed_down_by_default() {
+        let executor = RecordingExecutor::default();
+        let plan = recording_scan(&executor, "t");
+        let schema = plan.schema().as_arrow().clone();
+        let plan = recording_plan(&executor, plan, vec![]);
+        assert!(push_filter(&plan, &a_greater_than(&schema, 1), &ConfigOptions::default()).is_none());
+    }
+
+    #[test]
+    fn filters_are_not_pushed_down_when_disabled_in_the_session() {
+        let executor = RecordingExecutor::default();
+        let plan = recording_scan(&executor, "t");
+        let schema = plan.schema().as_arrow().clone();
+        let plan = recording_plan(&executor, plan, vec![]);
+        let config = config_with_dynamic_filter_pushdown(false);
+        assert!(push_filter(&plan, &a_greater_than(&schema, 1), &config).is_none());
+
+        let _stream = plan.execute(0, Arc::new(TaskContext::default())).unwrap();
+        assert_eq!(executor.queries(), vec!["SELECT * FROM t"]);
+    }
+
+    #[test]
+    fn filters_are_not_pushed_down_when_the_executor_opts_out() {
+        let executor = RecordingExecutor {
+            no_dynamic_filters: true,
+            ..Default::default()
+        };
+        let plan = recording_scan(&executor, "t");
+        let schema = plan.schema().as_arrow().clone();
+        let plan = recording_plan(&executor, plan, vec![]);
+        let config = config_with_dynamic_filter_pushdown(true);
+        assert!(push_filter(&plan, &a_greater_than(&schema, 1), &config).is_none());
     }
 
     #[test]

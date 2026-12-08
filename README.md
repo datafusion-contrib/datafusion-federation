@@ -129,6 +129,44 @@ engine specific execution. There are a number of compatible providers available
 in
 [datafusion-contrib/datafusion-table-providers](https://github.com/datafusion-contrib/datafusion-table-providers/).
 
+### Dynamic filter pushdown
+
+DataFusion derives dynamic filters at runtime, for example from the build side
+of a hash join or from a TopK. Federation can push them into the SQL sent to a
+remote, wrapping the federated query in a derived table with a `WHERE` clause.
+DataFusion still evaluates the filters locally. If the remote rejects the
+filtered query, federation retries with the plain one.
+
+An `SQLExecutor` opts in by declaring support:
+
+```rust
+fn supports_dynamic_filter_pushdown(&self) -> bool {
+    true
+}
+```
+
+Pushdown is also off by default in the session. Enable it with
+`FederationOptions`. It only controls the SQL sent to remotes. DataFusion still
+creates dynamic filters and applies them to tables it reads itself, such as
+Parquet files. To disable dynamic filters entirely, use DataFusion's
+`datafusion.optimizer.enable_dynamic_filter_pushdown`.
+
+```rust
+let mut options = FederationOptions::default();
+options.dynamic_filter_pushdown = true;
+let config = SessionConfig::new().with_option_extension(options);
+```
+
+Once the extension is registered, as `default_session_state` does, the option
+can also be set by key or with SQL:
+
+```sql
+SET federation.dynamic_filter_pushdown = true;
+```
+
+Sessions not built with `default_session_state` must register it with
+`SessionConfig::with_option_extension(FederationOptions::default())`.
+
 ## Status
 
 The project is in alpha status. Contributions welcome; land a PR = commit

@@ -79,7 +79,8 @@ pub trait SQLExecutor: Sync + Send {
 
     /// Whether dynamic filters may be pushed down into the SQL sent to this executor.
     ///
-    /// Defaults to `false`; executors must opt in explicitly.
+    /// Defaults to `false`. Executors must opt in explicitly. Pushdown also requires the
+    /// session to enable `FederationOptions::dynamic_filter_pushdown`, which is off by default.
     fn supports_dynamic_filter_pushdown(&self) -> bool {
         false
     }

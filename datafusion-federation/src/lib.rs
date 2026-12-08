@@ -1,4 +1,5 @@
 mod optimizer;
+mod options;
 mod plan_node;
 pub mod schema_cast;
 #[cfg(feature = "sql")]
@@ -14,9 +15,11 @@ use std::{
 use datafusion::{
     execution::session_state::{SessionState, SessionStateBuilder},
     optimizer::{optimizer::Optimizer, OptimizerRule},
+    prelude::SessionConfig,
 };
 
 pub use optimizer::{get_table_source, FederationOptimizerRule};
+pub use options::FederationOptions;
 pub use plan_node::{
     FederatedPlanNode, FederatedPlanner, FederatedQueryPlanner, FederationPlanner,
 };
@@ -25,6 +28,7 @@ pub use table_provider::{FederatedTableProviderAdaptor, FederatedTableSource};
 pub fn default_session_state() -> SessionState {
     let rules = default_optimizer_rules();
     SessionStateBuilder::new()
+        .with_config(SessionConfig::new().with_option_extension(FederationOptions::default()))
         .with_optimizer_rules(rules)
         .with_query_planner(Arc::new(FederatedQueryPlanner::new()))
         .with_default_features()
