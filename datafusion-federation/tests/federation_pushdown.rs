@@ -201,7 +201,16 @@ struct JoinFixture {
 }
 
 impl JoinFixture {
+    /// A fixture with `federation.dynamic_filter_pushdown` enabled.
     async fn new() -> Self {
+        let fixture = Self::with_default_options().await;
+        fixture
+            .set("federation.dynamic_filter_pushdown", "true")
+            .await;
+        fixture
+    }
+
+    async fn with_default_options() -> Self {
         use datafusion_federation::sql::MultiSchemaProvider;
 
         let orders_ctx = remote_ctx("orders", "orders.csv").await;
@@ -449,6 +458,28 @@ async fn join_without_dynamic_filter_pushdown() {
 
     assert_eq!(row_count(&batches), 2);
     assert!(!plan.contains("DynamicFilter"), "{plan}");
+    let orders_sql = fixture.orders_sql();
+    assert!(
+        dynamic_filter_sql(&orders_sql).is_none(),
+        "the orders query should not be filtered: {orders_sql}"
+    );
+}
+
+/// `federation.dynamic_filter_pushdown` is off by default: DataFusion still evaluates the
+/// dynamic filters locally, but the remote queries are untouched.
+#[tokio::test]
+async fn join_dynamic_filter_pushdown_is_disabled_by_default() {
+    let fixture = JoinFixture::with_default_options().await;
+    let (batches, plan) = fixture
+        .run(
+            "SELECT c.*, o.* FROM customers c \
+             INNER JOIN orders o ON o.customer_id = c.customer_id \
+             WHERE c.customer_type = 'bronze'",
+        )
+        .await;
+
+    assert_eq!(row_count(&batches), 2);
+    assert!(!plan.contains("filters=["), "{plan}");
     let orders_sql = fixture.orders_sql();
     assert!(
         dynamic_filter_sql(&orders_sql).is_none(),
