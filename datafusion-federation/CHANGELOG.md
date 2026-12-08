@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3](https://github.com/datafusion-contrib/datafusion-federation/compare/v0.6.2...v0.6.3) - 2026-12-08
+
+### Added
+
+- Add FederationOptions to enable dynamic filter pushdown per session ([#201](https://github.com/datafusion-contrib/datafusion-federation/pull/201))
+
 ## [0.6.2](https://github.com/datafusion-contrib/datafusion-federation/compare/v0.6.1...v0.6.2) - 2026-11-30
 
 ### Added
